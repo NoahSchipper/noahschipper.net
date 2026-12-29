@@ -93,9 +93,9 @@
       .brand span {
         display: block;
         color: var(--gold);
-        font-size: 10px;
-        letter-spacing: 0.25em;
-        margin-top: 7px;
+        font-size: inherit;
+        letter-spacing: inherit;
+        margin-top: 4px;
       }
       .topstats {
         display: flex;
@@ -253,6 +253,9 @@
         font-size: 23px;
         text-transform: uppercase;
         margin: 8px 0 3px;
+      }
+      .product button + button {
+        margin-top: 12px;
       }
       .price {
         font-size: 23px;
@@ -476,7 +479,7 @@
     <header>
       <div class="brand">Cardboard<span>Empire</span></div>
       <div class="topstats" id="top"></div>
-      <button class="primary" data-act="day">Advance day →</button>
+      <button id="headerStatus" type="button"></button>
     </header>
     <nav id="nav"></nav>
     <div id="saveWarning" role="alert" hidden style="background:#502623;color:#fff3d5;padding:12px 5%"></div><main id="app"></main>
@@ -988,11 +991,6 @@ function typeMatch(c) {
         }
         if (view === "Packs")
           html =
-            heading(
-              "THE RIP",
-              "Chase the big hit",
-          "Buy at wholesale and resell sealed stock at retail for steady margins, or rip packs for a chance at valuable hits. Odds are per card before hobby guarantees.",
-            ) +
             `<div class="grid">${products.map((p, i) => `<div class="product"><div class="eyebrow">SEALED PRODUCT · ${p.count} CARDS</div><h3>${p.name}</h3><p>${p.desc}</p><div class="meta"><span>Retail value</span><strong>${money(p.price)}</strong></div><p class="muted">Base ${p.odds[0]}% · Rookie ${p.odds[1]}% · Parallel ${p.odds[2]}%<br>Numbered ${p.odds[3]}% · Auto ${p.odds[4]}% · Memorabilia ${p.odds[5]}% · 1/1 ${p.odds[6]}% · Patch Auto ${p.odds[7]}%</p>${button("pack", "Rip for " + money(wholesale(p)), i, "primary")}</div>`).join("")}</div>`;
         if(view==='Inventory'){
           const cards=visibleStock();
@@ -1739,13 +1737,16 @@ function typeMatch(c) {
     <script>
       let packSport = "Baseball",
         opening = null;
+      function sportPicker(){
+        return `<section class="sportpick" aria-label="Choose a sport"><strong>CHOOSE A SPORT</strong>${["Baseball", "Football", "Basketball", "MMA"].map((s) => `<button data-extra="sport" data-sport="${s}" class="${s === packSport ? "on" : ""}" aria-pressed="${s === packSport}">${s}</button>`).join("")}</section>`;
+      }
       const gameRender = render;
       render = function () {
         gameRender();
         if (view !== "Packs") return;
-        $("#app .heading").insertAdjacentHTML(
-          "afterend",
-          `<section class="sportpick" aria-label="Choose a sport"><strong>CHOOSE A SPORT</strong>${["Baseball", "Football", "Basketball", "MMA"].map((s) => `<button data-extra="sport" data-sport="${s}" class="${s === packSport ? "on" : ""}" aria-pressed="${s === packSport}">${s}</button>`).join("")}</section>`,
+        $("#app").insertAdjacentHTML(
+          "afterbegin",
+          sportPicker(),
         );
         document.querySelectorAll("#app .product").forEach((el, i) => {
           el.querySelector("h3").textContent =
@@ -2202,7 +2203,9 @@ function sealedOffer(x,v){
 function saleRefresh(){
  // Keep unfinished listing and pricing edits intact during automatic sales.
  let fields=[...document.querySelectorAll('#app input,#app select')].filter(x=>x.id).map(x=>[x.id,x.value,x===document.activeElement]);
+ let details=[...document.querySelectorAll('#app .sealedPrice')].map(x=>[x.id,x.open]);
  render();
+ for(let [id,open] of details){let el=document.getElementById(id);if(el)el.open=open}
  for(let [id,v,active] of fields){
  let el=document.getElementById(id);
  if(!el||id==='counterPrice')continue;
@@ -2210,7 +2213,7 @@ function saleRefresh(){
  if(id==='staffRule'&&v!==el.value){el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}))}
  el.value=v;if(active)el.focus({preventScroll:true});
  }
- if(view==='Shop'){$('#qty').oninput()}
+ if(view==='Shop')products.forEach((_,i)=>updateSealedCard(i));
 }
 function dailyDeals(){
  if(has('scout'))for(let c of [...S.inv,...S.market])if(!c.grade){c.potential=c.potential??gradeRoll();c.scoutNoise=c.scoutNoise??Math.random()}
@@ -2289,20 +2292,38 @@ function compare(p,v){
 }
 function floorStatus(s){
  const n=waiting(s).length;
- return !s.open?'CLOSED':n?'OPEN · '+n+' in line':s.queue.length?'BROWSING':s.left?'OPEN':'DAY COMPLETE'
+ return !s.open?'CLOSED':n?'OPEN · '+n+' in line':s.queue.length?'BROWSING':!s.left?'DAY COMPLETE':!displayed().length&&!S.sealed.some(x=>x.qty>0)?'SOLD OUT · END DAY':'OPEN'
+}
+function syncStoreStatus(el,s,classic=false){
+ if(!el)return;
+ const status=floorStatus(s);
+ el.textContent=status;
+ for(const name of ['data-act','data-id','data-shopact','data-room'])el.removeAttribute(name);
+ let action;
+ if(classic){
+   el.dataset.shopact='status';
+   action=!s.open?'Open shop':status==='DAY COMPLETE'?'Start next day':status==='SOLD OUT · END DAY'?'End day early':'Go to shop';
+ }
+ else if(!s.open){el.dataset.shopact='open';action='Open shop'}
+ else if(status==='DAY COMPLETE'){el.dataset.act='day';action='Start next day'}
+ else if(status==='SOLD OUT · END DAY'){el.dataset.shopact='end-sold-out';action='End day early'}
+ else{el.dataset.room='till';action='Open checkout'}
+ el.title=action;
+ el.setAttribute('aria-label',status+' · '+action);
+ if(!classic)el.style.color=status==='CLOSED'||status==='SOLD OUT · END DAY'?'#ffca79':'#65ffcc';
 }
 function updateCounter(){
  let s=S.store,line=waiting(s),u=line[0],n=line.length,browsing=s.queue.length-n;
- const sign=$('.room .storeSign');
- if(sign)sign.textContent=floorStatus(s);
- let tab=$('[data-id="Shop"][data-act="nav"]');
+ syncStoreStatus($('.room .storeSign'),s);
+ syncStoreStatus($('#headerStatus'),s,true);
+ let tab=$('#nav [data-id="Shop"][data-act="nav"]');
  if(tab)tab.textContent=(document.body?.classList?.contains?.('onFloor')?'Shop floor':'Shop')+(n?' ('+n+')':'');
  if(view!=='Shop'&&!document.querySelector('.stationShade')?.dataset?.station)return;
  let stock=displayed().length+S.sealed.reduce((t,x)=>t+x.qty,0);
  $('#line').innerHTML='<strong>'+n+' in line'+(browsing?' · '+browsing+' browsing':'')+'</strong>'+line.slice(0,8).map((q,i)=>'<i style="--shirt:'+['#6ce1e4','#df7662','#efc475','#9a97ec'][i%4]+'"></i>').join('');
  $('#note').textContent=s.note;
  $('#traffic').textContent=!s.open?'Closed':s.left===0?'Last arrival for today':window.floorFull?.()?'Line full · serve the next customer':stock<=s.queue.length?'Waiting for available stock':s.left+' visits left · arrivals every 4s';
- $('#order').innerHTML=!u&&browsing?'<h2>Customers browsing</h2><p>Offers appear when shoppers reach the line.</p>':!u?'<h2>'+(s.open?(s.left?'Waiting for buyers':'Day complete'):'Ready to open?')+'</h2><p>'+(s.open?(s.left?'Keep cards or sealed products on display.':'Advance the day to welcome more customers.'):'Stock the card display or sealed shelf. Customers join the line automatically.')+'</p>':
+ $('#order').innerHTML=!u&&browsing?'<h2>Customers browsing</h2><p>Offers appear when shoppers reach the line.</p>':!u?'<h2>'+(s.open?(floorStatus(s)==='SOLD OUT · END DAY'?'Sold out':s.left?'Waiting for buyers':'Day complete'):'Ready to open?')+'</h2><p>'+(s.open?(floorStatus(s)==='SOLD OUT · END DAY'?'Restock, or use the shop status to end the day early.':s.left?'Keep cards or sealed products on display.':'Select Day Complete to start the next day.'):'Stock the card display or sealed shelf. Customers join the line automatically.')+'</p>':
  '<h2>'+u.name+'</h2>'+(
  '<div class="quotes">'+[['Customer offer',u.price,''],['Market',u.market,compare(u.price,u.market)],['Your ask',u.ask,compare(u.price,u.ask)]].map(([label,v,d])=>'<div>'+label+'<b>'+money(v)+'</b><small>'+(d?'Offer '+d:'At register')+'</small></div>').join('')+'</div>');
  
@@ -2319,6 +2340,14 @@ function updateCounter(){
  S.sealed.forEach((x,j)=>{if($('#held'+j)){$('#held'+j).textContent=reserved(x)+' reserved';$('#rip'+j).disabled=reserved(x)>=x.qty}});
 }
 function control(id,v){return '<input type="number" min="'+(id==='qty'?1:.01)+'" step="'+(id==='qty'?1:.01)+'" max="10000000" id="'+id+'" value="'+v+'">'}
+function updateSealedCard(i){
+ const qty=$('#sealedQty'+i),ask=$('#sealedAsk'+i),summary=$('#sealedSummary'+i),buy=$('[data-shopact="restock-'+i+'"]');
+ if(!qty||!ask||!summary||!buy)return;
+ const count=Number(qty.value),price=Number(ask.value);
+ summary.textContent=valid(count)&&validPrice(price)
+   ?'Buy for '+money(cents(wholesale(products[i])*count))+' · List for '+money(price)+' each'
+   :'Enter a valid quantity and price.';
+}
 render=function(){
  initSales();shop2init();dailyDeals();baseShopRender();
  if(view==='Market'&&(has('booth')||has('trades')))$('#app .heading').insertAdjacentHTML('afterend',dealsHTML());
@@ -2339,7 +2368,7 @@ render=function(){
    ).join('');
    $('#app').insertAdjacentHTML('afterbegin',`<div class="dash-tabs" role="group" aria-label="Dashboard sections">${links}</div>`);
  }
- if(view==='Packs')$('#app .heading').insertAdjacentHTML('afterend',`<details class="panel tiers"><summary>Numbered cards · Print runs and odds</summary><p>25% of patch autos are rookie patch autos (1.6× value). 15% of signed cards are numbered before product guarantees. Of those, 5% roll for platinum 1/1 (9× gold), once per athlete and signed variant per save. If already issued, a standard numbered tier is used. A gold /99 adds 25% to the regular signed value. These tier odds apply to non-platinum numbered cards. Multipliers compare each finish with its gold version.</p>${runs.map(t=>`<div class="saleitem"><b style="color:${t.tone}">${t.color} /${t.size}</b><span>${t.weight}% · ${t.factor}×</span></div>`).join('')}</details>`);
+ if(view==='Packs')$('#app .sportpick').insertAdjacentHTML('beforebegin',`<details class="panel tiers"><summary>Numbered cards · Print runs and odds</summary><p>Product odds are per card before guarantees. 25% of patch autos are rookie patch autos (1.6× value). 15% of signed cards are numbered before product guarantees. Of those, 5% roll for platinum 1/1 (9× gold), once per athlete and signed variant per save. If already issued, a standard numbered tier is used. A gold /99 adds 25% to the regular signed value. These tier odds apply to non-platinum numbered cards. Multipliers compare each finish with its gold version.</p>${runs.map(t=>`<div class="saleitem"><b style="color:${t.tone}">${t.color} /${t.size}</b><span>${t.weight}% · ${t.factor}×</span></div>`).join('')}</details>`);
  if(view==='Packs')document.querySelectorAll('.product').forEach((el,i)=>el.insertAdjacentHTML('beforeend',' '+sb('buy'+i,'Buy sealed · '+money(wholesale(products[i])))));
  if(view==='Dashboard')$('#app').insertAdjacentHTML('beforeend',ledger());
  if(view!=='Shop'){updateCounter();return}
@@ -2351,22 +2380,37 @@ render=function(){
  <label>Put on display<select id="incoming"><option value="">Choose a card</option>${opts(inv)}</select></label>
  <label>Ask ($)${control('ask','')}</label>${sb('swap',displayFull()?'Swap':'List')}${button('nav','Inventory','Inventory')}</div>
  <p class="shopnote">${displayFull()?'Display full. Choose Swap to replace a card.':'Choose List to fill an empty slot.'}</p></section>
- <section class="panel manage"><h2>Sealed shelf</h2><p>You buy at wholesale and can list at retail. Buyers may offer a small discount; premium boxes attract fewer buyers. Price changes apply to new arrivals.</p>
- <div class="bar"><label>Sport<select id="sport">${shopSports.map(t=>'<option '+(t===packSport?'selected':'')+'>'+t+'</option>').join('')}</select></label>
- <label>Product<select id="prod">${products.map((p,i)=>'<option value="'+i+'">'+p.name+' · '+money(wholesale(p))+'</option>').join('')}</select></label>
- <label>Quantity${control('qty',1)}</label><label>Ask ($)${control('firm',defaultSealedAsk(products[0]))}</label>${sb('restock','Buy & list · '+money(wholesale(products[0])))}</div>
+ <section class="panel manage sealedShelf"><h2>Sealed shelf</h2>
+ <details class="sealedHelp"><summary>How pricing works</summary><p>You buy at wholesale and can list at retail. Buyers may offer a small discount; premium boxes attract fewer buyers. Price changes apply to new arrivals.</p></details>
+ ${sportPicker()}<div class="grid sealedProducts">${products.map((p,i)=>{
+   const stock=S.sealed.find(x=>x.i===i&&x.sport===packSport&&x.qty);
+   return `<div class="product" role="group" aria-label="${packSport} ${p.name}"><div class="eyebrow">${p.count} CARDS · ${p.packs} ${p.packs===1?'PACK':'PACKS'}</div><h3>${p.name}</h3><p class="sealedDescription">${p.desc}</p>
+   <label>Quantity <input type="number" id="sealedQty${i}" min="1" step="1" max="10000000" value="1"></label>
+   <details class="sealedPrice" id="sealedPrice${i}"><summary>Change price</summary><label>Ask ($) ${control('sealedAsk'+i,stock?stock.ask:defaultSealedAsk(p))}</label></details>
+   <p class="shopnote" id="sealedSummary${i}"></p>${sb('restock-'+i,'Buy & list')}</div>`;
+ }).join('')}</div>
+ ${S.sealed.some(x=>x.qty)?'<h2 class="sealedStockHeading">On the shelf</h2>':''}
  ${S.sealed.map((x,j)=>!x.qty?'':`<div class="bar shelf"><div><b>${x.sport} ${products[x.i].name} × ${x.qty}</b><p>Ask ${money(x.ask)} · Market ${money(products[x.i].price)} · Cost ${money(x.unitCost??products[x.i].price)} · <span id="held${j}"></span></p></div><label>Ask ($)${control('price'+j,x.ask)}</label>${sb('edit'+j,'Update price')}<button id="rip${j}" data-act="pack" data-id="${x.i}" data-owned="${j}">Rip one</button></div>`).join('')}</section>
  ${list.length?'<h2>On display</h2>'+cardList(list,'shop'):''}${ledger()}`;
  $('#incoming').onchange=()=>{let c=inv.find(c=>c.id===+$('#incoming').value);$('#ask').value=c?askPrice(value(c)):''};
- function cost(){let i=+$('#prod').value,x=S.sealed.find(x=>x.i===i&&x.sport===$('#sport').value&&x.qty);$('#firm').value=x?x.ask:defaultSealedAsk(products[i]);$('#qty').oninput()}
- $('#qty').oninput=()=>{$('[data-shopact="restock"]').textContent='Buy & list · '+money(wholesale(products[+$('#prod').value])*Number($('#qty').value))};
- $('#prod').onchange=$('#sport').onchange=cost;cost();updateCounter();
+ products.forEach((_,i)=>{
+   $('#sealedQty'+i).oninput=$('#sealedAsk'+i).oninput=()=>updateSealedCard(i);
+   updateSealedCard(i);
+ });
+ updateCounter();
 };
 function valid(n){return Number.isInteger(n)&&n>=1&&n<=10000000}
 document.addEventListener('click',e=>{
  let a=e.target.closest('[data-shopact]')?.dataset.shopact;
  if(!a)return;
  let s=S.store,u=waiting(S.store)[0];
+ if(a==='status'){
+   const status=floorStatus(s);
+   if(!s.open)a='open';
+   else if(status==='DAY COMPLETE'){advance();render();return}
+   else if(status==='SOLD OUT · END DAY')a='end-sold-out';
+   else{view='Shop';render();return}
+ }
  if(a==='selectBase'||a==='selectAll'||a==='clear' || a==='bulkSell'||a==='bulkKeep'){
    bulkAction(a);return;
  }
@@ -2398,14 +2442,20 @@ document.addEventListener('click',e=>{
  if(Math.random()<counterChance(u,p))checkout({...u,price:p},'Counter accepted · ');
  else{refused();s.note='Buyer walked away from '+money(p)+' for '+u.name+'.';log(s.note)}
  }else if(a==='open'){if(s.open)return;s.open=true;s.left=visits();s.note='Open for business.'}
+ else if(a==='end-sold-out'){
+ if(floorStatus(s)!=='SOLD OUT · END DAY')return;
+ return decision('End the day early while the shop is sold out?','End day',()=>{advance();render()});
+ }
  else if(a==='swap'||a.startsWith('place-')){
  const quick=a!=='swap',id=quick?Number(a.slice(6)):Number($('#incoming').value);
  const item=S.inv.find(c=>c.id===id&&(!quick||c.where==='inventory'));
  if(!item)return shopToast('Choose a card to list.');
  return placeSingle(item,Number($(quick?'#place'+id:'#ask').value))
- }else if(a==='restock'||a.startsWith('buy')){
- let shop=a==='restock',i=shop?+$('#prod').value:+a.slice(3),sport=shop?$('#sport').value:packSport,p=products[i],qty=shop?+$('#qty').value:1;
- let x=S.sealed.find(x=>x.i===i&&x.sport===sport),ask=shop?+$('#firm').value:x?.ask||defaultSealedAsk(p);
+ }else if(a.startsWith('restock-')||a.startsWith('buy')){
+ let shop=a.startsWith('restock-'),i=Number(a.slice(shop?8:3)),sport=packSport,p=products[i];
+ if(!p)return shopToast('Choose a valid sealed product.');
+ let qty=shop?Number($('#sealedQty'+i).value):1;
+ let x=S.sealed.find(x=>x.i===i&&x.sport===sport),ask=shop?Number($('#sealedAsk'+i).value):x?.ask||defaultSealedAsk(p);
  if(!valid(qty)||!validPrice(ask))return shopToast('Enter a positive whole quantity and a price with up to two decimal places.');
  const total=cents(qty*wholesale(p));if(!charge(total))return;book('stock',total);
  if(!x){x={i,sport,qty:0};S.sealed.push(x)}
@@ -2439,6 +2489,22 @@ render();
 .shelf{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
 .shelf>div{flex:4;min-width:180px}
 .shelf p{margin:4px 0}
+.sealedHelp summary,.sealedPrice summary{cursor:pointer;color:var(--gold);font-weight:700}
+.sealedProducts .product{justify-content:flex-start;gap:12px;min-width:0;background:#14243a}
+.sealedProducts .product:before{display:none}
+.sealedProducts .product h3{margin:0;font-size:19px;line-height:1.25;text-transform:none}
+.sealedProducts .product label{display:grid;gap:5px;font-size:13px;font-weight:700;color:#bac9d8}
+.sealedProducts .product input{width:100%}
+.sealedProducts .product p{margin:0}
+.sealedProducts .sealedDescription{color:#c3ceda;font-size:14px;line-height:1.5}
+.sealedProducts .shopbutton{margin-top:auto;background:var(--gold);border-color:transparent;color:#18150e}
+.sealedProducts .shopbutton:hover{background:#ffda8b}
+.sealedPrice label{margin-top:8px}
+.sealedStockHeading{margin-top:24px!important}
+@supports (grid-template-rows:subgrid){
+ .sealedProducts .product{display:grid;grid-template-rows:subgrid;grid-row:span 7}
+ .sealedProducts .product h3,.sealedProducts .sealedDescription{align-self:start}
+}
 #line{align-items:center;color:var(--cyan)}
 #line i{background:var(--shirt);width:16px;height:14px;border-radius:7px 7px 2px 2px;position:relative;margin-top:10px}
 #line i:before{content:'';position:absolute;top:-10px;left:3px;background:#eec6a3;width:10px;height:10px;border-radius:50%}
@@ -2692,7 +2758,7 @@ function showStation(scroll){
    if(dashboardSections.includes(view)){
      const tools=document.createElement('div');
      tools.className='toolbar floorTools';
-     tools.innerHTML=button('day','Advance day →','','primary')+'<button type="button" data-classic>Classic View</button>';
+     tools.innerHTML='<button type="button" data-classic>Classic View</button>';
      tools.querySelector('[data-classic]').onclick=()=>{
        station='';view='Dashboard';modes.children[1].onclick()
      };
@@ -2705,9 +2771,8 @@ function showStation(scroll){
    if(staff)body.append(staff,staff.nextElementSibling);
    const history=$('#app .ledger');
    if(history)body.append(history);
-   body.insertAdjacentHTML('beforeend','<div class="toolbar">'+button('day','Advance day →')+'</div>')
  }else if(station==='shelf'){
-   body.append($('#prod').closest('section'))
+   body.append($('.sealedShelf'))
  }else{
    const manage=$('#incoming').closest('section');
    const stock=S.inv.filter(c=>c.where==='inventory').sort((a,b)=>value(b)-value(a));
@@ -2734,7 +2799,7 @@ function showStation(scroll){
    };
    search.oninput();
    body.prepend(manage);
-   const shelf=$('#prod').closest('section');
+   const shelf=$('.sealedShelf');
    while(shelf.nextElementSibling&&!shelf.nextElementSibling.matches('.ledger'))listed.append(shelf.nextElementSibling)
  }
  for(const child of app.children)child.inert=true;
@@ -2781,8 +2846,7 @@ render=function(){
  if(station&&view!=='Shop'){
    showStation(scroll);
    const sign=floorScene.querySelector('.storeSign');
-   sign.textContent=floorStatus(S.store);
-   sign.style.color=S.store.open?'#65ffcc':'#ffca79';
+   syncStoreStatus(sign,S.store);
    return
  }
  dirty=true;cancelAnimationFrame(frame);
@@ -2793,10 +2857,9 @@ render=function(){
  counter.before(stage);
  stage.innerHTML='<div class="room"><canvas width="1800" height="1134" aria-label="Isometric trading card store"></canvas>'+
  '<svg class="objectMap" viewBox="0 0 1000 630" aria-label="Shop stations" role="group"></svg>'+
- `<button class="storeSign" type="button" ${S.store.open?'data-room="till" title="Open checkout"':'data-shopact="open" title="Open for the day" aria-label="Closed · Open for the day"'}></button></div>`;
+ '<button class="storeSign" type="button"></button></div>';
  stage.append(counter);
- stage.querySelector('.storeSign').textContent=floorStatus(S.store);
- stage.querySelector('.storeSign').style.color=S.store.open?'#65ffcc':'#ffca79';
+ syncStoreStatus(stage.querySelector('.storeSign'),S.store);
  stage.onclick=e=>{
   const id=e.target.closest('[data-room]')?.dataset.room;
   if(id)openStation(id)
@@ -3224,6 +3287,7 @@ render();
 .placement-listing button{background:var(--gold);color:#162132}
 @media(max-height:550px){[data-station=cases] .manage{position:static}}
 .onFloor #nav,.onFloor #app>:not(.storeScene):not(.stationShade),.onFloor .storeScene>.counter{display:none}
+.onFloor #headerStatus{display:none}
 .onFloor #app{max-width:1500px;padding:12px 2%}
 .onFloor .storeScene{display:block;margin:auto;width:min(100%,calc((100vh - 115px)*1.5873));width:min(100%,calc((100dvh - 115px)*1.5873));min-width:min(100%,540px)}
 .onFloor .room .storeSign{left:2%;top:3%;transform:none;letter-spacing:.05em;border:1px solid #456077;background:#0e1c2b;min-height:32px}
