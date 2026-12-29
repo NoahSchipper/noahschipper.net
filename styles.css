@@ -442,6 +442,12 @@ main {
   height: auto;
 }
 
+.project-slide img.cardboard-empire-logo {
+  max-width: 200px;
+  min-width: 200px;
+  border-radius: 12px;
+}
+
 .project-content {
   flex: 1;
   display: flex;
@@ -1242,6 +1248,11 @@ main {
   .project-slide img {
     max-width: 100px;
     min-width: 100px;
+  }
+
+  .project-slide img.cardboard-empire-logo {
+    max-width: 220px;
+    min-width: 220px;
   }
 
   .project-content p {

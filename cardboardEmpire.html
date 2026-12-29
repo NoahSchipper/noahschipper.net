@@ -3,26 +3,26 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Sports Card Shop Tycoon</title>
+    <title>Cardboard Empire</title>
+    <link rel="icon" type="image/png" href="assets/Cardboard Empire Square Logo.png" />
+    <link rel="alternate icon" href="assets/cardboardEmpire Favicon.ico" />
     <style>
       :root {
         color-scheme: dark;
-        --bg: #090d16;
-        --panel: #121b2a;
-        --line: #263549;
-        --muted: #91a1b5;
+        --bg: #08111f;
+        --panel: #101e31;
+        --line: #2a3d57;
+        --muted: #a6b2c2;
         --gold: #f4c768;
-        --cyan: #6ce1e4;
+        --cyan: #f4c768;
       }
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
-        background:
-          radial-gradient(circle at 80% 0, #1d3447 0, transparent 34%),
-          var(--bg);
-        color: #edf4fa;
+        background: var(--bg);
+        color: #f7f4ea;
         font:
           15px/1.5 "Segoe UI",
           Arial,
@@ -54,7 +54,7 @@
         transform: none;
       }
       button.primary {
-        background: linear-gradient(110deg, #f0b951, #f7df9a);
+        background: var(--gold);
         color: #18150e;
         border: 0;
       }
@@ -178,7 +178,7 @@
       .item {
         border: 1px solid var(--line);
         border-radius: 16px;
-        background: linear-gradient(145deg, #182638, #101925);
+        background: var(--panel);
         padding: 18px;
         box-shadow: 0 12px 28px #0003;
       }
@@ -474,7 +474,7 @@
       <div><button id="decisionCancel">Cancel</button><button class="primary" id="decisionOK">Continue</button></div>
     </dialog>
     <header>
-      <div class="brand">Sports Card<span>Shop Tycoon</span></div>
+      <div class="brand">Cardboard<span>Empire</span></div>
       <div class="topstats" id="top"></div>
       <button class="primary" data-act="day">Advance day →</button>
     </header>
@@ -2321,7 +2321,7 @@ render();
 </script>
 <style>
 .manage,.counter{margin-bottom:16px}
-.counter{background:linear-gradient(120deg,#172d42,#101927);border-color:#34526a}
+.counter{background:#172d42;border-color:#34526a}
 .bar,#line,#serve{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
 .bar>label{display:grid;gap:5px;font-size:13px;color:#aec4d9;flex:1;min-width:130px}
 .bar>label:has(select){flex:3;min-width:min(100%,210px)}
@@ -2477,7 +2477,7 @@ progress{width:100%;margin-top:18px}.scrolltable{overflow:auto}.scrolltable tabl
 #nav{align-items:center}
 .onFloor main{padding-top:16px}
 .storeScene{display:grid;grid-template-columns:minmax(0,1fr) minmax(315px,29%);gap:15px;margin-bottom:16px}
-.room{position:relative;align-self:center;aspect-ratio:100/63;background:radial-gradient(ellipse at 50% 48%,#335469,#132538 64%,#0e1929);border:1px solid #32485a;border-radius:19px;container-type:inline-size;overflow:hidden}
+.room{position:relative;align-self:center;aspect-ratio:100/63;background:#1b3246;border:1px solid #32485a;border-radius:19px;container-type:inline-size;overflow:hidden}
 .room canvas{width:100%;display:block}
 .storeSign{position:absolute;transform:translate(-50%,-50%);font-size:clamp(11px,1.68cqw,17px);padding:.42em .76em;white-space:nowrap;border:1px solid #87ecee99;color:#efffff;background:#091729f5;border-radius:20px;box-shadow:0 4px 10px #00132455}
  .objectMap{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;pointer-events:none}
@@ -2778,8 +2778,10 @@ function paint(c,foreground=false){
  for(let j=0;j<3;j++){
    const z=5+j*28;
    box(.2,startY,z,depth,span,4,slate,ink,'#6486a1');
+   const itemDepth=.34;
+   const itemPitch=(span-.10-itemDepth)/9;
    for(let k=0;k<10;k++){
-     const r=Math.floor(k/5),i=k%5,v=startY+.145+k*.42;
+     const r=Math.floor(k/5),i=k%5,v=startY+.05+k*itemPitch;
      const a=colors[(i+j+r)%6],on=stock>r*15+j*5+i;
      box(.74,v,z+4,.41,.34,19,on?'#fff4cc':'#7591ad',on?a:slate,on?a:'#375470');
      face(1.16,v+.17,z+10,false,()=>text(on?'★':'◇',0,0,11,on?'white':'#7697ad'))
@@ -2811,7 +2813,43 @@ function paint(c,foreground=false){
  box(5.95,1.5,49,.22,.29,4,'#d6e5f1');
  target='Packs';
  desk(7,.48,2.55,1.5);
- for(let i=0;i<4;i++)box(7.25+i*.49,1,49,.41,.62,10+i*3,'#fff3cb',colors[i],ink);
+ // Retail foil packs laid out flat on the ripping table. All wrapper art is
+ // projected onto its own top plane, so the crimps and labels follow the desk.
+ function foilPack(x,y,z,base,shade,shine){
+   const w=.40,d=.74,h=2.3;
+   const P=(u,v)=>pt(x+u*w,y+v*d,z+h);
+   const patch=(u,v,ww,dd,col)=>poly(col,P(u,v),P(u+ww,v),P(u+ww,v+dd),P(u,v+dd));
+   box(x,y+.035,z,w,d-.07,h,base,shade,'#18283a');
+   const outline=[P(.07,0),P(.93,0),P(1,.13),P(1,.87),P(.93,1),P(.07,1),P(0,.87),P(0,.13)];
+   const g=c.createLinearGradient(...P(0,0),...P(1,.83));
+   g.addColorStop(0,shine);g.addColorStop(.21,base);g.addColorStop(.52,shade);g.addColorStop(.84,base);g.addColorStop(1,shine);
+   poly(g,...outline);
+   for(const v of [0,.86]){
+     patch(.075,v,.85,.14,'#cad8e2');
+     for(let j=0;j<7;j++)patch(.11+j*.115,v+.012,.035,.113,j%2?'#71869b':'#f5f8fc');
+     patch(.06,v+.13,.88,.018,shade);
+   }
+   patch(.025,.17,.047,.66,shine);patch(.93,.17,.047,.66,shade);
+   poly('#ffffff38',P(.09,.18),P(.29,.18),P(.84,.83),P(.68,.83));
+   patch(.16,.25,.68,.10,'#12263d');
+   patch(.19,.68,.62,.10,'#12263d');
+   c.save();c.translate(...P(0,0));c.transform(43*w/60,20*w/60,-43*d/100,20*d/100,0,0);
+   c.fillStyle='#10243a';c.fillRect(15,38,28,25);
+   c.fillStyle=shine;c.fillRect(20,35,27,25);
+   c.fillStyle='#10243a';c.beginPath();c.moveTo(24,42);c.lineTo(29,48);c.lineTo(34,40);c.lineTo(39,48);c.lineTo(43,42);c.lineTo(40,55);c.lineTo(27,55);c.closePath();c.fill();
+   text('PACK',30,75,9,'#f8f4e8');c.restore();
+ }
+ const wraps=[
+   ['#db624e','#8e3031','#ffa892'],
+   ['#367eae','#16446d','#99e3f9'],
+   ['#dbac45','#936124','#fff2aa'],
+   ['#846bbd','#493677','#cfc3ff']
+ ];
+ wraps.forEach((palette,i)=>{
+   const x=7.32+i*.51,y=.82+(i%2)*.07;
+   if(i===1||i===3)foilPack(x+.012,y+.045,49,...palette);
+   foilPack(x,y,49+(i===1||i===3?2.3:0),...palette);
+ });
  target='Inventory';
  box(.32,7.15,0,1,2.4,99,slate,'#243e58','#35516d');
  for(let i=0;i<3;i++)for(let j=0;j<4;j++){
