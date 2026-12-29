@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="210" viewBox="0 0 210 210" role="img" aria-label="Cardboard Empire favicon">
+<rect width="210" height="210" rx="42" fill="#0d1727"/>
+<g transform="rotate(8 105 105)">
+<rect x="43" y="23" width="124" height="164" rx="16" fill="#f4c768"/>
+<path d="M60 73l26 21 19-35 19 35 26-21-9 49H69z" fill="#132135" stroke="#132135" stroke-linejoin="round" stroke-width="5"/>
+<path d="M73 139h64" stroke="#132135" stroke-width="9" stroke-linecap="round"/>
+</g>
+</svg>
