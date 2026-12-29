@@ -485,7 +485,10 @@
     </div>
     <script>
       const $ = (s) => document.querySelector(s),
-        money = (n) => "$" + Math.round(n).toLocaleString(),
+        money = (n) => Number(n).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:Number.isInteger(cents(n))?0:2,maximumFractionDigits:2}),
+        cents = (n) => Math.round((n+Number.EPSILON)*100)/100,
+        validPrice = n => Number.isFinite(n)&&n>=.01&&n<=10000000&&Math.abs(n-cents(n))<1e-7,
+        askPrice = n => Math.max(.01,cents(n*1.15)),
         rand = (n) => Math.floor(Math.random() * n),
         pick = (a) => a[rand(a.length)];
       const athletes = [
@@ -520,38 +523,46 @@
           "Memorabilia",
           "One of One", "Patch Autograph",
         ],
-        mult = [1, 1.7, 2.5, 4.5, 7, 5, 25, 12],
         grades = [0, 0.45, 0.55, 0.65, 0.75, 0.85, 1, 1.1, 1.3, 1.7, 2.8];
+      // Generic fictional product formats, calibrated around common hobby configurations.
+      // Product indices stay stable for existing saves.
       const products = [
-        {
-          name: "Retail Pack",
-          price: 30,
-          count: 4,
-      odds: [77.6, 14, 6, 1.5, 0.4, 0.45, 0.02, 0.03],
-      desc: "Four cards. No guaranteed auto or relic.",
-        },
-        {
-          name: "Blaster Box",
-          price: 75,
-          count: 10,
-      odds: [78.5, 14, 5, 1.5, 0.5, 0.45, 0.02, 0.03],
-      desc: "Ten cards. No guaranteed auto or relic.",
-        },
-        {
-          name: "Hobby Box",
-          price: 180,
-          count: 18,
-      odds: [78.15, 13, 5, 1.7, 1, 1, 0.05, 0.1],
-      desc: "18 cards. 100%: auto, patch auto, or relic.",
-        },
-        {
-          name: "Premium Case",
-          price: 450,
-          count: 25,
-      odds: [47.6, 18, 16, 8, 4.5, 4, 0.7, 1.2],
-      desc: "25 cards. 100%: auto or patch auto.",
-        },
+        {name:"Retail Pack",price:6,demand:1,count:8,packSize:8,packs:1,
+         odds:[82.5,10,6.5,.8,.08,.1,.005,.015],desc:"1 pack · 8 cards per pack. No guaranteed hit."},
+        {name:"Value Blaster Box",price:35,demand:.9,count:36,packSize:6,packs:6,
+         odds:[78,12,8,1.6,.15,.2,.01,.04],desc:"6 packs · 6 cards per pack. No guaranteed autograph or relic."},
+        {name:"Hobby Box",price:125,demand:.45,count:72,packSize:6,packs:12,guarantee:1,minNumbered:3,
+         odds:[77,12,8,2.2,.35,.35,.02,.08],desc:"12 packs · 6 cards per pack. At least 1 autograph or memorabilia card, plus 3 numbered or 1/1 cards."},
+        {name:"Premium Hobby Box",price:225,demand:.25,count:8,packSize:4,packs:2,guarantee:3,autos:2,minPatchAutos:1,
+         odds:[20,15,25,18,10,8,1,3],desc:"2 packs · 4 cards per pack. At least 3 hits, including 2 autographs (1 patch auto)."},
       ];
+      function productPulls(p){
+        const pulls=Array.from({length:p.count},()=>roll(p.odds));
+        const signed=r=>r===4||r===7;
+        const hit=r=>signed(r)||r===5;
+        const replaceable=()=>pulls.map((r,i)=>({r,i})).filter(x=>!hit(x.r)&&x.r!==6).sort((a,b)=>a.r-b.r);
+        while(pulls.filter(hit).length<(p.guarantee||0)){
+          const slot=replaceable()[0]||pulls.map((r,i)=>({r,i})).find(x=>x.r===6); if(!slot)break;
+          pulls[slot.i]=Math.random()<.65?(Math.random()<.18?7:4):5;
+        }
+        while(pulls.filter(signed).length<(p.autos||0)){
+          const relic=pulls.indexOf(5),slot=relic>=0?relic:(replaceable()[0]?.i??pulls.indexOf(6));
+          if(slot===undefined||slot<0)break;
+          pulls[slot]=Math.random()<.22?7:4;
+        }
+        while(pulls.filter(r=>r===3||r===6).length<(p.minNumbered||0)){
+          const eligible=pulls.map((r,i)=>({r,i})).filter(x=>x.r<3).sort((a,b)=>a.r-b.r);
+          if(!eligible.length)break;
+          pulls[eligible[0].i]=3;
+        }
+        while(pulls.filter(r=>r===7).length<(p.minPatchAutos||0)){
+          const slot=pulls.indexOf(4);if(slot<0)break;
+          pulls[slot]=7;
+        }
+        // Randomize delivery position so a guaranteed hit is not predictably in pack one.
+        for(let i=pulls.length-1;i>0;i--){const j=rand(i+1);[pulls[i],pulls[j]]=[pulls[j],pulls[i]]}
+        return pulls;
+      }
       const fresh = () => ({
         day: 1,
         cash: 500,
@@ -647,6 +658,25 @@ function registerCard(c,owned){
 function migrate(){
  S.found=S.found??{};S.issued=S.issued??{};
  S.books=S.books??{start:S.day,days:{}};
+ if(S.economyVersion!==2){
+   const oldMult=[1,1.7,2.5,4.5,7,5,25,12],oldPrices=[30,75,180,450];
+   for(const c of [...S.market,...(S.deals?.trades||[]),...(S.deals?.booth||[])]){
+     const old=Math.max(1,Math.round((2+athletes[c.a][2]*.09)*(c.r===0&&c.standardPrint ? .53 : oldMult[c.r])*(c.rpa?1.8:1)*(hasRun(c)?runOf(c).factor*(numberedAuto(c)?1.25:1):1)*(S.ath[c.a]||1)*(c.grade?grades[c.grade]:1)));
+     c.ask=Math.max(.01,cents(value(c)*(c.ask/old||1)));
+   }
+   for(const x of S.sealed||[])x.unitCost=x.unitCost??oldPrices[x.i];
+   if(S.store?.queue){
+     for(const q of S.store.queue){
+       const c=q.kind==='card'?S.inv.find(c=>c.id===q.id):S.sealed?.find(x=>x.i===q.i&&x.sport===q.sport);
+       if(!c)continue;
+       q.market=q.kind==='card'?value(c):products[q.i].price;
+       q.ask=c.ask;q.price=Math.max(.01,cents(Math.min(q.ask,q.market)));
+       if(q.kind==='sealed')q.name=q.sport+' '+products[q.i].name;
+       delete q.draft;
+     }
+   }
+   S.economyVersion=2;
+ }
  for(const c of S.inv)registerCard(c,true);
  for(const c of [...S.market,...(S.deals?.trades||[]),...(S.deals?.booth||[])])registerCard(c,false);
  for(const k of Object.keys(S.platinumIssued||{})){
@@ -713,7 +743,7 @@ function decision(message,label,accept,choices=[]){
 function displayFull(){return S.inv.filter(c=>c.where==='shop').length>=3+3*S.up}
 function placeSingle(c,price){
  if(!c||!['inventory','collection'].includes(c.where))return shopToast('Choose a card to list.');
- if(!Number.isInteger(price)||price<1||price>10000000)return shopToast('Enter a whole-dollar asking price from $1 to $10,000,000.');
+ if(!validPrice(price))return shopToast('Enter an asking price from $0.01 to $10,000,000 (up to two decimal places).');
  function finish(old){
    if(old){
      if(old.where!=='shop')return shopToast('That card has already left the display.');
@@ -765,7 +795,8 @@ migrate();
 
 const weekend=()=>S.day%7===6||S.day%7===0;
       const visits=()=>8+2*S.up+([0,5,8,12][level("ads")])+(weekend()?[0,8,11,14][level('booth')]:0);
-      const wholesale=p=>Math.round(p.price*[1,.9,.85,.8][level('distributor')]);
+      const wholesale=p=>cents(p.price*[.80,.75,.70,.65][level('distributor')]);
+      const defaultSealedAsk=p=>p.price;
       const gradeRoll=()=>roll([1,1,2,4,7,10,16,25,25,9])+1;
       function previewGrade(c){
         const count=[0,5,3,2][level('scout')];
@@ -800,15 +831,13 @@ const weekend=()=>S.day%7===6||S.day%7===0;
         });
       }
       function value(c) {
-        return Math.max(
-          1,
-          Math.round(
-            (2 + athletes[c.a][2] * 0.09) *
-              (c.r===0 && c.standardPrint ? 0.53 : mult[c.r]) *
-              (c.rpa?1.8:1) * (hasRun(c)?runOf(c).factor*(numberedAuto(c)?1.25:1):1) * S.ath[c.a] *
-              (c.grade ? grades[c.grade] : 1),
-          ),
-        );
+        // Popularity is nonlinear: the most collected athletes command a premium.
+        const popularity=Math.max(0,Math.min(1,(athletes[c.a][2]-40)/56));
+        const ranges=[[.10,1.25,4],[.25,8,4],[.40,9,3],[2,30,3],[8,120,4],[3,30,3],[55,1250,4],[15,200,4]];
+        const [low,high,power]=ranges[c.r];
+        const raw=low+(high-low)*Math.pow(popularity,power);
+        const graded=c.grade?(c.r<=2&&c.grade===10?4:grades[c.grade]):1;
+        return Math.max(.01,cents(raw*(c.rpa?1.6:1)*(hasRun(c)?runOf(c).factor*(numberedAuto(c)?1.25:1):1)*(S.ath[c.a]||1)*graded));
       }
       function resaleCard(weights,rate) {
         const c=make(roll(weights));
@@ -822,8 +851,8 @@ const weekend=()=>S.day%7===6||S.day%7===0;
         S.market = Array.from({ length: 8 }, () => {
           let c = resaleCard([52.6, 20, 15, 7, 2.5, 2, 0.5, 0.4],0.15);
           c.ask = Math.max(
-            1,
-            Math.round(value(c) * (0.65 + Math.random() * 0.8)),
+            .01,
+            cents(value(c) * (0.65 + Math.random() * 0.8)),
           );
           return c;
         });
@@ -872,9 +901,9 @@ const weekend=()=>S.day%7===6||S.day%7===0;
         if (mode === "market")
           actions = button("buy", "Buy " + money(c.ask), c.id, "primary");
         if (mode === "inventory")
-          actions = `<input type="number" min="1" id="p${c.id}" value="${Math.ceil(v * 1.15)}" aria-label="Asking price">${button("list", displayFull()?"Swap":"List", c.id, "primary")}${button("collect", "Collect", c.id)}${c.grade ? "" : button("grade", "Grade · "+money(gradeFee()), c.id)}${button("quick", "Quick sell " + money(v * 0.65), c.id)}`;
+          actions = `<input type="number" min="0.01" step="0.01" id="p${c.id}" value="${askPrice(v)}" aria-label="Asking price">${button("list", displayFull()?"Swap":"List", c.id, "primary")}${button("collect", "Collect", c.id)}${c.grade ? "" : button("grade", "Grade · "+money(gradeFee()), c.id)}${button("quick", "Quick sell " + money(v * 0.65), c.id)}`;
         if (mode === "placement")
-          actions = `<label>Ask $ <input type="number" id="place${c.id}" value="${Math.ceil(v*1.15)}" min="1" max="10000000" aria-label="Asking price for ${athletes[c.a][0]}"></label>${sb('place-'+c.id,displayFull()?'Swap':'List')}`;
+          actions = `<label>Ask $ <input type="number" id="place${c.id}" value="${askPrice(v)}" min="0.01" step="0.01" max="10000000" aria-label="Asking price for ${athletes[c.a][0]}"></label>${sb('place-'+c.id,displayFull()?'Swap':'List')}`;
         if (mode === "collection")
           actions = button("back", "Move to inventory", c.id);
         if (mode === "shop")
@@ -958,9 +987,9 @@ function typeMatch(c) {
             heading(
               "THE RIP",
               "Chase the big hit",
-          "Listed percentages are initial per-card rolls. If hobby or premium misses its guarantee, its lowest-tier pull is upgraded.",
+          "Buy at wholesale and resell sealed stock at retail for steady margins, or rip packs for a chance at valuable hits. Odds are per card before hobby guarantees.",
             ) +
-            `<div class="grid">${products.map((p, i) => `<div class="product"><div class="eyebrow">SEALED PRODUCT · ${p.count} CARDS</div><h3>${p.name}</h3><p>${p.desc}</p><p class="muted">Base ${p.odds[0]}% · Rookie ${p.odds[1]}% · Parallel ${p.odds[2]}%<br>Numbered ${p.odds[3]}% · Auto ${p.odds[4]}% · Memorabilia ${p.odds[5]}% · 1/1 ${p.odds[6]}% · Patch Auto ${p.odds[7]}%</p>${button("pack", "Rip for " + money(wholesale(p)), i, "primary")}</div>`).join("")}</div>`;
+            `<div class="grid">${products.map((p, i) => `<div class="product"><div class="eyebrow">SEALED PRODUCT · ${p.count} CARDS</div><h3>${p.name}</h3><p>${p.desc}</p><div class="meta"><span>Retail value</span><strong>${money(p.price)}</strong></div><p class="muted">Base ${p.odds[0]}% · Rookie ${p.odds[1]}% · Parallel ${p.odds[2]}%<br>Numbered ${p.odds[3]}% · Auto ${p.odds[4]}% · Memorabilia ${p.odds[5]}% · 1/1 ${p.odds[6]}% · Patch Auto ${p.odds[7]}%</p>${button("pack", "Rip for " + money(wholesale(p)), i, "primary")}</div>`).join("")}</div>`;
         if(view==='Inventory'){
           const cards=visibleStock();
           html=`<div class="stockFilters">
@@ -1021,14 +1050,14 @@ function typeMatch(c) {
           shopToast("Not enough cash for that purchase.");
           return false;
         }
-        S.cash -= n;
-        S.spent += n;
+        S.cash = cents(S.cash-n);
+        S.spent = cents(S.spent+n);
         return true;
       }
       function sell(c, price) {
-        price = Math.round(price);recordSale(price,costOf(c));
-        S.cash += price;
-        S.revenue += price;
+        price = cents(price);recordSale(price,costOf(c));
+        S.cash = cents(S.cash+price);
+        S.revenue = cents(S.revenue+price);
         S.sold++;
         S.rep++;
         S.inv = S.inv.filter((x) => x.id !== c.id);
@@ -1090,7 +1119,7 @@ function typeMatch(c) {
             );
           });
         let fee = 3 + S.up * 2;
-        S.cash -= fee;
+        S.cash = cents(S.cash-fee);
         S.spent += fee;book('fees',fee);
         log("Operating expenses: " + money(fee) + ".");
         refreshMarket();
@@ -1106,7 +1135,7 @@ function typeMatch(c) {
           view = id;
           query = "";
         } else if (act === "close") {
-          $("#modal").classList.add("hidden");
+          $("#modal").classList.add("hidden");opening=null;
         } else if (act === "day") {
           advance();
         } else if (act === "search") {
@@ -1472,7 +1501,7 @@ function typeMatch(c) {
         positionNav();
         if (view === "Dashboard") {
           let recovery =
-            S.cash < 30 && S.inv.length === 0
+            S.cash < wholesale(products[0]) && S.inv.length === 0
               ? `<p>Out of cards and cash? Work a shift to earn $15 after expenses and advance one day.</p>${button("work", "Work a shift", "", "primary")}`
               : "";
           document
@@ -1489,10 +1518,10 @@ function typeMatch(c) {
           let b = e.target.closest('button[data-act="work"]');
           if (!b) return;
           e.stopImmediatePropagation();
-          if (S.cash >= 30 || S.inv.length) return;
+          if (S.cash >= wholesale(products[0]) || S.inv.length) return;
           advance();
           let pay = 18 + S.up * 2;
-          S.cash += pay;book('wages',pay);
+          S.cash = cents(S.cash+pay);book('wages',pay);
           log("Worked a shift: " + money(pay) + " earned before expenses.");
           render();
         },
@@ -1653,6 +1682,17 @@ function typeMatch(c) {
       .rowtip b {
         color: #f0d484;
       }
+      .openingProgress{padding:12px 14px;background:#152535;border:1px solid #40566a;border-radius:10px;margin-bottom:14px}
+      .openingProgress>div{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+      .openingProgress span{font-size:12px;color:#b1c5d5}
+      .openingProgress progress{width:100%;height:8px;margin-top:9px;accent-color:#e8c16d;display:block}
+      .openingFooter{margin-top:14px;justify-content:flex-end}
+      .packResults:not([hidden]){display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;background:#152535;border:1px solid #40566a;border-radius:10px;padding:12px 14px}
+      .packResults span{display:block;color:#aab9c8;font-size:12px}
+      .openingStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}
+      .openingStats>div{padding:14px;border-radius:10px;background:#152535;border:1px solid #40566a}
+      .openingStats small{color:#b1c5d5;display:block}.openingStats b{display:block;font-size:22px;margin-top:4px}
+      .openingBest{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,190px));gap:14px;margin:10px 0 18px}
       @keyframes packfloat {
         50% {
           transform: translateY(-8px) rotate(2deg);
@@ -1717,40 +1757,67 @@ function typeMatch(c) {
           );
         });
       };
+      const packIcons={Baseball:"&#9918;",Football:"&#127944;",Basketball:"&#127936;",MMA:"&#129354;"};
+      function packStart(o){return o.packIndex*o.packSize}
+      function currentPack(o){return o.cards.slice(packStart(o),packStart(o)+o.packSize)}
+      function packCount(o){return Math.ceil(o.cards.length/o.packSize)}
+      function openingProgress(o){
+        const total=packCount(o);
+        return `<div class="openingProgress"><div><b>${total===1?"Pack": "Pack "+(o.packIndex+1)+" of "+total}</b><span id="boxProgress">${o.revealed.size} / ${o.cards.length} cards revealed</span></div><progress id="boxMeter" max="${o.cards.length}" value="${o.revealed.size}" aria-label="Box opening progress"></progress></div>`;
+      }
+      function endOpeningControls(o){
+        return `<div class="actions openingFooter">${packCount(o)>1?'<button data-extra="finish">Skip to box results</button>':''}${button("close","Keep cards")}</div>`;
+      }
       function sealedOpening() {
-        let o = opening;
+        let o=opening;if(!o)return;
+        o.phase="sealed";
         $("#modalbody").innerHTML =
-          heading(
-            "PACK OPENING",
-            o.name,
-            "Your cards are saved in inventory. Rip the wrapper, then reveal each card.",
-          ) +
-          `<div class="sealedstage"><button class="foilpack" data-extra="unseal" aria-label="Open your ${o.name}"><span class="star">${{Baseball:"&#9918;",Football:"&#127944;",Basketball:"&#127936;",MMA:"&#129354;"}[o.sport]}</span>${o.sport.toUpperCase()}<br>${o.product.toUpperCase()}<small style="display:block;margin-top:16px">CLICK TO RIP</small></button><p>Click the pack to open it</p></div><div class="actions">${button("close", "Keep cards", "", "primary")}</div>`;
+          heading("PACK OPENING",o.name,packCount(o)>1?"Open each individual pack to reveal the cards inside.":"Rip the wrapper to reveal your cards.")+
+          openingProgress(o)+
+          `<div class="sealedstage"><button class="foilpack" data-extra="unseal" aria-label="Open pack ${o.packIndex+1} of ${packCount(o)}"><span class="star">${packIcons[o.sport]}</span>${o.sport.toUpperCase()}<br>${o.product.toUpperCase()}<small style="display:block;margin-top:16px">CLICK TO RIP</small></button><p>${currentPack(o).length} cards inside this pack</p></div>`+endOpeningControls(o);
         $("#modal").classList.remove("hidden");
+        $("#modalbody").scrollTop=0;
       }
       function rowOpening() {
-        let o = opening;
+        let o=opening;if(!o)return;
+        o.phase="reveal";
+        let start=packStart(o),cards=currentPack(o);
         $("#modalbody").innerHTML =
-          heading(
-            "PACK OPENING",
-            o.name,
-            "Click any card to reveal it, or reveal them all. Scroll sideways to see the whole row.",
-          ) +
-          `<div class="revealtools"><span class="count" id="revealcount">0 / ${o.cards.length} revealed</span><button data-extra="prev" aria-label="Scroll cards left">←</button><button data-extra="next" aria-label="Scroll cards right">→</button><button class="primary" data-extra="all">Reveal all</button>${button("close", "Keep cards")}</div><div class="revealrow" id="revealrow" tabindex="0" aria-label="Card row; scroll horizontally">${o.cards.map((c, i) => `<div class="slot" id="slot-${i}"><button class="flipback" data-extra="flip" data-index="${i}" aria-label="Reveal card ${i + 1}"><span class="bigstar">${{Baseball:"&#9918;",Football:"&#127944;",Basketball:"&#127936;",MMA:"&#129354;"}[o.sport]}</span></button></div>`).join("")}</div><p class="rowtip"><b>← →</b> Use the arrows or horizontal scrollbar to browse the full row.</p>`;
+          heading("PACK OPENING",o.name,"Flip individual cards or reveal the whole pack at once.")+
+          openingProgress(o)+
+          `<div class="revealtools"><span class="count" id="revealcount" aria-live="polite">0 / ${cards.length} revealed</span><button data-extra="prev" aria-label="Scroll cards left">←</button><button data-extra="next" aria-label="Scroll cards right">→</button><button class="primary" data-extra="all">Reveal pack</button></div><div class="revealrow" id="revealrow" tabindex="0" aria-label="Current pack cards; scroll horizontally">${cards.map((c,i)=>`<div class="slot" id="slot-${start+i}"><button class="flipback" data-extra="flip" data-index="${start+i}" aria-label="Reveal card ${i+1}"><span class="bigstar">${packIcons[o.sport]}</span></button></div>`).join("")}</div><div class="packResults" id="packResults" hidden></div>`+endOpeningControls(o);
+        $("#modalbody").scrollTop=0;
       }
+      function openingTotal(cards){return cents(cards.reduce((sum,c)=>sum+value(c),0))}
       function revealCard(i) {
-        let o = opening,
-          slot = document.getElementById("slot-" + i);
-        if (!o || !slot || o.revealed.has(i) || !o.cards[i]) return;
+        let o=opening,slot=document.getElementById("slot-"+i);
+        if(!o||o.phase!=="reveal"||!slot||o.revealed.has(i)||!o.cards[i])return;
+        let start=packStart(o),cards=currentPack(o);
+        if(i<start||i>=start+cards.length)return;
         o.revealed.add(i);
-        let c = o.cards[i];
-        slot.innerHTML = `<div class="facewrap ${c.r >= 3 ? "hit" : ""}">${card(c)}<div class="facevalue">${c.r >= 3 ? "★ HIT · " : ""}Market value ${money(value(c))}</div></div>`;
-        let count = document.getElementById("revealcount");
-        if (count)
-          count.textContent =
-            o.revealed.size + " / " + o.cards.length + " revealed";
-        let all = document.querySelector('[data-extra="all"]');
-        if (o.revealed.size === o.cards.length) { if (all) all.disabled = true; let total = o.cards.reduce((sum, c) => sum + value(c), 0), cost = Math.round(o.cards.reduce((sum, c) => sum + c.cost, 0)), profit = total - cost; document.getElementById("revealrow").insertAdjacentHTML("afterend", `<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:10px;padding:10px 12px;border:1px solid #40566a;border-radius:9px;background:#152535"><strong>Total pack value: ${money(total)}</strong><strong style="color:${profit < 0 ? '#ff9999' : '#8ce6b1'}">Estimated gain/loss: ${profit < 0 ? '-' : profit > 0 ? '+' : ''}${money(Math.abs(profit))}</strong><span style="color:#aab9c8">Market value minus ${money(cost)} pack cost</span></div>`); }
+        let c=o.cards[i];
+        slot.innerHTML=`<div class="facewrap ${c.r>=3?"hit":""}">${card(c)}<div class="facevalue">${c.r>=3?"★ HIT · ":""}Market value ${money(value(c))}</div></div>`;
+        let revealed=cards.filter((_,j)=>o.revealed.has(start+j)).length;
+        $("#revealcount").textContent=revealed+" / "+cards.length+" revealed";
+        $("#boxProgress").textContent=o.revealed.size+" / "+o.cards.length+" cards revealed";
+        $("#boxMeter").value=o.revealed.size;
+        if(revealed===cards.length){
+          document.querySelector('[data-extra="all"]').disabled=true;
+          const results=$("#packResults"),last=o.packIndex+1===packCount(o);
+          results.hidden=false;
+          results.innerHTML=`<div><strong>Pack value: ${money(openingTotal(cards))}</strong>${packCount(o)>1?`<span>Box value so far: ${money(openingTotal(o.cards.filter((_,j)=>o.revealed.has(j))))}</span>`:""}</div><button data-extra="nextpack" class="primary">${last?"View results":"Open next pack →"}</button>`;
+        }
+      }
+      function openingSummary(){
+        const o=opening;if(!o)return;
+        o.phase="summary";
+        o.cards.forEach((_,i)=>o.revealed.add(i));
+        const total=openingTotal(o.cards),cost=cents(o.cards.reduce((sum,c)=>sum+c.cost,0)),profit=cents(total-cost);
+        const hits=o.cards.filter(c=>[4,5,7].includes(c.r)).length;
+        const best=o.cards.slice().sort((a,b)=>value(b)-value(a)).slice(0,3);
+        $("#modalbody").innerHTML=heading("OPENING COMPLETE",o.name,packCount(o)+" pack"+(packCount(o)===1?"":"s")+" · "+o.cards.length+" cards · "+hits+" autograph or memorabilia hit"+(hits===1?"":"s"))+
+        `<div class="openingStats"><div><small>Purchase cost</small><b>${money(cost)}</b></div><div><small>Total market value</small><b>${money(total)}</b></div><div><small>Unrealized gain / loss</small><b style="color:${profit<0?"#ff9999":"#8ce6b1"}">${profit>0?"+":""}${money(profit)}</b></div></div><p class="muted">Market values are estimates, not guaranteed sale prices. All cards have been added to your inventory.</p><h2>Top pulls</h2><div class="openingBest">${best.map(c=>`<div>${card(c)}<div class="facevalue">${money(value(c))}</div></div>`).join("")}</div><div class="actions">${button("close","Keep cards","","primary")}</div>`;
+        $("#modalbody").scrollTop=0;
       }
       window.addEventListener(
         "click",
@@ -1773,10 +1840,13 @@ function typeMatch(c) {
             let pool = athletes
               .map((x, i) => (x[1] === packSport ? i : -1))
               .filter((i) => i >= 0);
-            let seen = new Set(), duplicatePack = Math.random() < 0.01;
-let pulls = Array.from({ length: p.count }, () => roll(p.odds)); if (p.name === "Premium Case" && !pulls.some(r => r === 4 || r === 7)) pulls[pulls.indexOf(Math.min(...pulls))] = 4; if (p.name === "Hobby Box" && !pulls.some(r => r === 4 || r === 5 || r === 7)) pulls[pulls.indexOf(Math.min(...pulls))] = Math.random() < p.odds[4] / (p.odds[4] + p.odds[5]) ? 4 : 5; let cards = pulls.map(r => {
-            let choices=pool.filter(i=>!seen.has(i));if(r===0&&duplicatePack)choices=pool;
-              let c=make(r,pick(choices.length?choices:pool));seen.add(c.a);
+             // Avoid duplicate base athletes within each individual pack where possible,
+             // but allow repeated athletes across packs in a box.
+             let seen=new Set();
+             let cards=productPulls(p).map((r,i)=>{
+               if(i%p.packSize===0)seen.clear();
+               let choices=pool.filter(a=>!seen.has(a));
+               let c=make(r,pick(choices.length?choices:pool));seen.add(c.a);
               c.cost = paid / p.count;
               S.inv.push(c);registerCard(c,true);
               return c;
@@ -1796,6 +1866,7 @@ let pulls = Array.from({ length: p.count }, () => roll(p.odds)); if (p.name === 
               product: p.name,
               name: packSport + " " + p.name,
               cards,
+              packIndex:0,packSize:p.packSize,phase:"sealed",
               revealed: new Set(),
             };
             render();
@@ -1803,24 +1874,28 @@ let pulls = Array.from({ length: p.count }, () => roll(p.odds)); if (p.name === 
             return;
           }
           if (a === "unseal") {
-            let o = opening;
+            let o = opening;if(!o||o.phase!=="sealed")return;
             b.disabled = true;
             b.classList.add("tear");
             setTimeout(() => {
-              if (opening === o && !$("#modal").classList.contains("hidden"))
+              if (opening === o && o.phase==="sealed" && !$("#modal").classList.contains("hidden"))
                 rowOpening();
             }, 650);
           } else if (a === "flip") {
             revealCard(Number(b.dataset.index));
           } else if (a === "all") {
-            let o = opening;
+            let o = opening;if(!o||o.phase!=="reveal")return;
             b.disabled = true;
-            o.cards.forEach((c, i) =>
-              setTimeout(() => {
-                if (opening === o && !$("#modal").classList.contains("hidden"))
-                  revealCard(i);
-              }, i * 65),
-            );
+            const pack=o.packIndex,start=packStart(o);
+            currentPack(o).forEach((c,i)=>setTimeout(()=>{
+              if(opening===o&&o.phase==="reveal"&&o.packIndex===pack&&!$("#modal").classList.contains("hidden"))revealCard(start+i);
+            },i*65));
+          } else if(a==="nextpack"){
+            const o=opening;if(!o||o.phase!=="reveal"||!currentPack(o).every((_,i)=>o.revealed.has(packStart(o)+i)))return;
+            if(o.packIndex+1>=packCount(o))openingSummary();
+            else{o.packIndex++;sealedOpening()}
+          } else if(a==="finish"){
+            openingSummary();
           } else if (a === "prev" || a === "next") {
             let row = document.getElementById("revealrow");
             if (row)
@@ -1841,13 +1916,13 @@ let pulls = Array.from({ length: p.count }, () => roll(p.odds)); if (p.name === 
 function initSales(){
 if(!Array.isArray(S.sales)){
 S.sales=[]; S.historyStart=S.day;
-(S.log||[]).forEach(t=>{let m=t.match(/^Day (\d+) . Sold (.+) for \$([\d,]+)\.$/);if(m)S.sales.push({d:+m[1],n:m[2],p:Number(m[3].replace(/,/g,"")),old:true});});
+(S.log||[]).forEach(t=>{let m=t.match(/^Day (\d+) . Sold (.+) for \$([\d,]+(?:\.\d{1,2})?)\.$/);if(m)S.sales.push({d:+m[1],n:m[2],p:Number(m[3].replace(/,/g,"")),old:true});});
 }
 }
 const beforeSalesSell=sell;
 sell=function(c,p){
 initSales();
-let record={d:S.day,n:athletes[c.a][0]+" · "+athletes[c.a][1]+" · "+cardLabel(c)+(c.serial?" #"+serialText(c):"")+(c.grade?" · Grade "+c.grade:""),p:Math.round(p)};
+let record={d:S.day,n:athletes[c.a][0]+" · "+athletes[c.a][1]+" · "+cardLabel(c)+(c.serial?" #"+serialText(c):"")+(c.grade?" · Grade "+c.grade:""),p:cents(p)};
 beforeSalesSell(c,p); S.sales.unshift(record);
 };
 function salesRows(a){
@@ -1887,7 +1962,7 @@ s.queue=s.queue.filter(q=>q.kind==="card"?S.inv.some(c=>c.id===q.id&&c.where==="
 }
 
 const higher={
- distributor:['15% off new stock.','20% off new stock.'],
+ distributor:['30% off retail on new stock.','35% off retail on new stock.'],
  scout:['Narrow the range to three grades, including the actual grade.','Narrow the range to two grades, including the actual grade.'],
  online:['48% sale chance at market price.','58% sale chance at market price.'],
  trades:['Four offers per day.','Five offers per day.'],
@@ -1908,7 +1983,7 @@ function upgradePanel(){
 }
 function visibleStock(){return filtered(S.inv.filter(c=>c.where==='inventory'&&typeMatch(c)))}
 function selection(){return visibleStock().filter(c=>picked.has(c.id))}
-function proceeds(arr){return arr.reduce((sum,c)=>sum+Math.round(value(c)*.65),0)}
+function proceeds(arr){return arr.reduce((sum,c)=>sum+cents(value(c)*.65),0)}
 function filterInventory(){
  if(view!=='Inventory')return;
  query=$('#search').value.trim();order=$('#sort').value;cardType=$('#cardtype').value;
@@ -2045,7 +2120,7 @@ document.addEventListener('change',async e=>{
 });
 
 const perks={
- distributor:['Distributor connections',450,'Save 10% on packs, boxes and cases, rounded to whole dollars. Resale demand stays at retail prices.'],
+ distributor:['Distributor connections',300,'Improve your starter 20% wholesale discount to 25% off retail.'],
  scout:['Grading specialist',350,'Preview five possible grades on raw cards. The actual grade is always included.'],
  online:['Online storefront',600,'Listed singles without pending buyers can sell at full ask when you advance a day. Higher prices reduce demand.'],
  trades:['Trade-in counter',250,'Review three customer offers to sell you cards each day in Market. Buy or pass.'],
@@ -2068,7 +2143,7 @@ function staffPanel(){
 function staffDecision(q){
  if(!has('cashier')||!S.rule||S.rule==='off')return 'hold';
  
- let threshold={ask:q.ask,market:q.market,either:Math.min(q.market,q.ask),custom:Math.ceil(q.market*S.floorPct/100)}[S.rule];
+ let threshold={ask:q.ask,market:q.market,either:Math.min(q.market,q.ask),custom:Math.ceil(q.market*S.floorPct)/100}[S.rule];
  return q.price>=threshold?'sell':S.fallback==='pass'?'pass':'hold';
 }
 function checkout(q,who=''){
@@ -2077,19 +2152,28 @@ function checkout(q,who=''){
  sell(c,q.price);
  }else{
  let x=S.sealed.find(x=>x.i===q.i&&x.sport===q.sport);if(!x||!x.qty)return;
- recordSale(q.price,x.unitCost??products[x.i].price);x.qty--;S.cash+=q.price;S.revenue+=q.price;S.sold++;S.rep++;
+ recordSale(q.price,x.unitCost??products[x.i].price);x.qty--;S.cash=cents(S.cash+q.price);S.revenue=cents(S.revenue+q.price);S.sold++;S.rep++;
  S.sales.unshift({d:S.day,n:q.name,p:q.price});log('Sold '+q.name+' for '+money(q.price)+'.');
  }
  S.store.note=who+'Sold '+q.name+' for '+money(q.price)+'.';
 }
 function counterChance(q,p){
  if(p>q.market*1.55)return 0;
- const ceiling=Math.max(q.price+1,Math.min(q.ask,Math.round(q.market*1.2)));
+ const ceiling=Math.max(cents(q.price+.01),Math.min(q.ask,cents(q.market*1.2)));
  return Math.min(.95,Math.max(.02,.88-.55*(p-q.price)/(ceiling-q.price)-.8*Math.max(0,p/q.market-1))+([0,.15,.22,.30][level('closer')]));
 }
 function offerFor(c,v){
- let p=c.ask<=v*1.55&&Math.random()<Math.min(.9,.6*v/c.ask)?c.ask:Math.max(1,Math.round(Math.min(c.ask,v)*(.7+Math.random()*.25)));
+ let p=c.ask<=v*1.55&&Math.random()<Math.min(.9,.6*v/c.ask)?c.ask:Math.max(.01,cents(Math.min(c.ask,v)*(.7+Math.random()*.25)));
  if(has('regulars')&&p<Math.min(v,c.ask)&&Math.random()<[0,.45,.60,.75][level('regulars')])p=Math.min(v,c.ask);
+ return p;
+}
+// Sealed items have a posted retail price, so bargaining is less aggressive than for singles.
+function sealedOffer(x,v){
+ const ratio=x.ask/v;
+ const fullChance=ratio>1.35?0:Math.max(.05,Math.min(.95,.80-1.6*(ratio-1)));
+ if(Math.random()<fullChance)return x.ask;
+ let p=Math.max(.01,cents(Math.min(x.ask,v)*(.87+Math.random()*.11)));
+ if(has('regulars')&&p<Math.min(v,x.ask)&&Math.random()<[0,.45,.60,.75][level('regulars')])p=Math.min(v,x.ask);
  return p;
 }
 function saleRefresh(){
@@ -2114,7 +2198,7 @@ function dailyDeals(){
    let show=k==='booth';
    S.deals[k]=Array.from({length:show?level('booth')+3:level('trades')+2},()=>{
      let c=resaleCard(show?[0,0,10,35,30,10,1,14]:[24,18,20,16,10,8,1,3],show ? 0.40 : 0.20);
-     c.ask=Math.max(1,Math.round(value(c)*(show ? .72+Math.random()*.35 : .5+Math.random()*.58)));
+     c.ask=Math.max(.01,cents(value(c)*(show ? .72+Math.random()*.35 : .5+Math.random()*.58)));
      return c;
    });
  }
@@ -2136,10 +2220,12 @@ let choices=cards.map(c=>({c})).concat(boxes.map(x=>({x}))); if(!choices.length)
 let high=cards.filter(c=>value(c)>=50);
 let vip=has('vip')&&high.length&&Math.random()<[0,.30,.42,.55][level('vip')];
 let t=vip?{c:pick(high)}:pick(choices); s.left--;let before=s.queue.length;
-if(t.c){ let c=t.c,v=value(c),p=vip?Math.min(c.ask,Math.round(v*(1+Math.random()*.2))):offerFor(c,v);
+if(t.c){ let c=t.c,v=value(c),p=vip?Math.min(c.ask,cents(v*(1+Math.random()*.2))):offerFor(c,v);
 s.queue.push({kind:"card",id:c.id,price:p,ask:c.ask,market:v,name:(vip?"VIP · ":"")+cardName(c)}); s.note="A customer joined the line.";
 }else{ let x=t.x,n=x.sport+" "+products[x.i].name;
-let market=products[x.i].price,price=offerFor(x,market);
+let product=products[x.i],market=product.price;
+ if(Math.random()>=product.demand){s.note="A shopper browsed sealed stock without buying.";save();updateCounter();return}
+ let price=sealedOffer(x,market);
 
 s.queue.push({kind:"sealed",i:x.i,sport:x.sport,price,market,ask:x.ask,name:n});
 s.note="A customer joined the line.";
@@ -2175,7 +2261,7 @@ document.addEventListener('change',e=>{
 const reserved=x=>S.store.queue.filter(q=>q.kind==='sealed'&&q.i===x.i&&q.sport===x.sport).length;
 const displayed=()=>S.inv.filter(c=>c.where==='shop');
 function compare(p,v){
- let d=p-v;
+ let d=cents(p-v);
  return d?(d>0?'+':'−')+money(Math.abs(d))+' · '+Math.round(p/v*100)+'%':'matches price';
 }
 function floorStatus(s){
@@ -2202,14 +2288,14 @@ function updateCounter(){
  $('#serve').orderKey=key;
  $('#serve').innerHTML=(!s.open?sb('open','Open shop'):u?sb('sell','Ring up '+money(u.price))+sb('no','Nope'):'');
  if(u&&u.price<u.ask){
- let target=Math.max(u.price+1,Math.min(u.ask,u.market));
- $('#serve').innerHTML+=`<label>Counter ($) <input id="counterPrice" type="number" min="${u.price+1}" max="${u.ask}" value="${u.draft||target}"></label>${sb('counter','Counter')}<small id="chance"></small>`;
- let el=$('#counterPrice');el.oninput=()=>{let p=Number(el.value);u.draft=p;$('#chance').textContent=valid(p)&&p>u.price&&p<=u.ask?Math.round(100*counterChance(u,p))+'% chance · Buyer leaves if declined':'Enter '+money(u.price+1)+' to '+money(u.ask)};el.oninput();
+ let target=Math.max(cents(u.price+.01),Math.min(u.ask,u.market));
+ $('#serve').innerHTML+=`<label>Counter ($) <input id="counterPrice" type="number" step="0.01" min="${cents(u.price+.01)}" max="${u.ask}" value="${u.draft||target}"></label>${sb('counter','Counter')}<small id="chance"></small>`;
+ let el=$('#counterPrice');el.oninput=()=>{let p=Number(el.value);u.draft=p;$('#chance').textContent=validPrice(p)&&p>u.price&&p<=u.ask?Math.round(100*counterChance(u,p))+'% chance · Buyer leaves if declined':'Enter '+money(cents(u.price+.01))+' to '+money(u.ask)};el.oninput();
  }
  }
  S.sealed.forEach((x,j)=>{if($('#held'+j)){$('#held'+j).textContent=reserved(x)+' reserved';$('#rip'+j).disabled=reserved(x)>=x.qty}});
 }
-function control(id,v){return '<input type="number" min="1" max="10000000" id="'+id+'" value="'+v+'">'}
+function control(id,v){return '<input type="number" min="'+(id==='qty'?1:.01)+'" step="'+(id==='qty'?1:.01)+'" max="10000000" id="'+id+'" value="'+v+'">'}
 render=function(){
  initSales();shop2init();dailyDeals();baseShopRender();
  if(view==='Market'&&(has('booth')||has('trades')))$('#app .heading').insertAdjacentHTML('afterend',dealsHTML());
@@ -2230,7 +2316,7 @@ render=function(){
    ).join('');
    $('#app').insertAdjacentHTML('afterbegin',`<div class="dash-tabs" role="group" aria-label="Dashboard sections">${links}</div>`);
  }
- if(view==='Packs')$('#app .heading').insertAdjacentHTML('afterend',`<details class="panel tiers"><summary>Numbered cards · Print runs and odds</summary><p>25% of patch autos are rookie patch autos (1.8× value). 15% of signed cards are numbered. Of those, 5% roll for platinum 1/1 (9× gold), once per athlete and signed variant per save. If already issued, a standard numbered tier is used. A gold /99 adds 25% to the regular signed value. These tier odds apply to non-platinum numbered cards. Multipliers compare each finish with its gold version.</p>${runs.map(t=>`<div class="saleitem"><b style="color:${t.tone}">${t.color} /${t.size}</b><span>${t.weight}% · ${t.factor}×</span></div>`).join('')}</details>`);
+ if(view==='Packs')$('#app .heading').insertAdjacentHTML('afterend',`<details class="panel tiers"><summary>Numbered cards · Print runs and odds</summary><p>25% of patch autos are rookie patch autos (1.6× value). 15% of signed cards are numbered. Of those, 5% roll for platinum 1/1 (9× gold), once per athlete and signed variant per save. If already issued, a standard numbered tier is used. A gold /99 adds 25% to the regular signed value. These tier odds apply to non-platinum numbered cards. Multipliers compare each finish with its gold version.</p>${runs.map(t=>`<div class="saleitem"><b style="color:${t.tone}">${t.color} /${t.size}</b><span>${t.weight}% · ${t.factor}×</span></div>`).join('')}</details>`);
  if(view==='Packs')document.querySelectorAll('.product').forEach((el,i)=>el.insertAdjacentHTML('beforeend',' '+sb('buy'+i,'Buy sealed · '+money(wholesale(products[i])))));
  if(view==='Dashboard')$('#app').insertAdjacentHTML('beforeend',ledger());
  if(view!=='Shop'){updateCounter();return}
@@ -2242,14 +2328,14 @@ render=function(){
  <label>Put on display<select id="incoming"><option value="">Choose a card</option>${opts(inv)}</select></label>
  <label>Ask ($)${control('ask','')}</label>${sb('swap',displayFull()?'Swap':'List')}${button('nav','Inventory','Inventory')}</div>
  <p class="shopnote">${displayFull()?'Display full. Choose Swap to replace a card.':'Choose List to fill an empty slot.'}</p></section>
- <section class="panel manage"><h2>Sealed shelf</h2><p>Buyers can offer less than your ask. Market value uses the regular retail price. Price changes apply to new arrivals.</p>
+ <section class="panel manage"><h2>Sealed shelf</h2><p>You buy at wholesale and can list at retail. Buyers may offer a small discount; premium boxes attract fewer buyers. Price changes apply to new arrivals.</p>
  <div class="bar"><label>Sport<select id="sport">${shopSports.map(t=>'<option '+(t===packSport?'selected':'')+'>'+t+'</option>').join('')}</select></label>
  <label>Product<select id="prod">${products.map((p,i)=>'<option value="'+i+'">'+p.name+' · '+money(wholesale(p))+'</option>').join('')}</select></label>
- <label>Quantity${control('qty',1)}</label><label>Ask ($)${control('firm',36)}</label>${sb('restock','Buy & list · $30')}</div>
+ <label>Quantity${control('qty',1)}</label><label>Ask ($)${control('firm',defaultSealedAsk(products[0]))}</label>${sb('restock','Buy & list · '+money(wholesale(products[0])))}</div>
  ${S.sealed.map((x,j)=>!x.qty?'':`<div class="bar shelf"><div><b>${x.sport} ${products[x.i].name} × ${x.qty}</b><p>Ask ${money(x.ask)} · Market ${money(products[x.i].price)} · Cost ${money(x.unitCost??products[x.i].price)} · <span id="held${j}"></span></p></div><label>Ask ($)${control('price'+j,x.ask)}</label>${sb('edit'+j,'Update price')}<button id="rip${j}" data-act="pack" data-id="${x.i}" data-owned="${j}">Rip one</button></div>`).join('')}</section>
  ${list.length?'<h2>On display</h2>'+cardList(list,'shop'):''}${ledger()}`;
- $('#incoming').onchange=()=>{let c=inv.find(c=>c.id===+$('#incoming').value);$('#ask').value=c?Math.ceil(value(c)*1.15):''};
- function cost(){let i=+$('#prod').value,x=S.sealed.find(x=>x.i===i&&x.sport===$('#sport').value&&x.qty);$('#firm').value=x?x.ask:Math.round(products[i].price*1.2);$('#qty').oninput()}
+ $('#incoming').onchange=()=>{let c=inv.find(c=>c.id===+$('#incoming').value);$('#ask').value=c?askPrice(value(c)):''};
+ function cost(){let i=+$('#prod').value,x=S.sealed.find(x=>x.i===i&&x.sport===$('#sport').value&&x.qty);$('#firm').value=x?x.ask:defaultSealedAsk(products[i]);$('#qty').oninput()}
  $('#qty').oninput=()=>{$('[data-shopact="restock"]').textContent='Buy & list · '+money(wholesale(products[+$('#prod').value])*Number($('#qty').value))};
  $('#prod').onchange=$('#sport').onchange=cost;cost();updateCounter();
 };
@@ -2283,8 +2369,8 @@ document.addEventListener('click',e=>{
  }else if(a==='counter'){
  if(!u||u.price>=u.ask)return;
  let p=Number($('#counterPrice').value);
- if(!valid(p)||p<=u.price||p>u.ask)return shopToast('Counter above the offer and up to your asking price.');
- if(!counterChance(u,p))return shopToast('That counter is above the buyer limit of '+money(Math.floor(u.market*1.55))+'. Try a lower price.');
+ if(!validPrice(p)||p<=u.price||p>u.ask)return shopToast('Counter above the offer and up to your asking price.');
+ if(!counterChance(u,p))return shopToast('That counter is above the buyer limit of '+money(Math.floor(u.market*155)/100)+'. Try a lower price.');
  s.queue.splice(s.queue.indexOf(u),1);
  if(Math.random()<counterChance(u,p))checkout({...u,price:p},'Counter accepted · ');
  else{refused();s.note='Buyer walked away from '+money(p)+' for '+u.name+'.';log(s.note)}
@@ -2296,15 +2382,15 @@ document.addEventListener('click',e=>{
  return placeSingle(item,Number($(quick?'#place'+id:'#ask').value))
  }else if(a==='restock'||a.startsWith('buy')){
  let shop=a==='restock',i=shop?+$('#prod').value:+a.slice(3),sport=shop?$('#sport').value:packSport,p=products[i],qty=shop?+$('#qty').value:1;
- let x=S.sealed.find(x=>x.i===i&&x.sport===sport),ask=shop?+$('#firm').value:x?.ask||Math.round(p.price*1.2);
- if(!valid(qty)||!valid(ask))return shopToast('Enter a positive whole quantity and whole-dollar price.');
- if(!charge(qty*wholesale(p)))return;book('stock',qty*wholesale(p));
+ let x=S.sealed.find(x=>x.i===i&&x.sport===sport),ask=shop?+$('#firm').value:x?.ask||defaultSealedAsk(p);
+ if(!valid(qty)||!validPrice(ask))return shopToast('Enter a positive whole quantity and a price with up to two decimal places.');
+ const total=cents(qty*wholesale(p));if(!charge(total))return;book('stock',total);
  if(!x){x={i,sport,qty:0};S.sealed.push(x)}
  x.unitCost=((x.unitCost??p.price)*x.qty+qty*wholesale(p))/(x.qty+qty);x.qty+=qty;x.ask=ask;packSport=sport;view='Shop';
  s.note='Stocked '+qty+' × '+sport+' '+p.name+' at '+money(ask)+' each.';log(s.note);
  }else if(a.startsWith('edit')){
  let j=+a.slice(4),p=+$('#price'+j).value;
- if(!valid(p))return shopToast('Enter a positive whole-dollar price.');
+ if(!validPrice(p))return shopToast('Enter a positive price with up to two decimal places.');
  S.sealed[j].ask=p;s.note='New asking price '+money(p)+'.';
  }else if(u&&(a==='sell'||a==='no')){
  s.queue.splice(s.queue.indexOf(u),1);if(a==='sell')checkout(u);else {refused();s.note='Customer left without buying.'}
